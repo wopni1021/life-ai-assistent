@@ -98,9 +98,12 @@ function loadAccounts_() {
 
 function monthNow_() { return Utilities.formatDate(new Date(), 'Asia/Singapore', 'yyyy-MM'); }
 
-/** Includes the month so a saved copy goes out of date when the month rolls over. */
+/**
+ * Includes the month so a saved copy goes out of date when the month rolls over, and the reader and
+ * balance versions so an update that changes the numbers shows on the next open.
+ */
 function dataVersion_() {
-  return (PropertiesService.getScriptProperties().getProperty('dataVersion') || '0') + '|' + monthNow_();
+  return (PropertiesService.getScriptProperties().getProperty('dataVersion') || '0') + '.' + PARSER_VERSION + '.' + LEDGER_VERSION + '|' + monthNow_();
 }
 
 function byNewest_(a, b) { return a.datetime < b.datetime ? 1 : -1; }

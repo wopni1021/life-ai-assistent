@@ -109,6 +109,11 @@ Sender `notifications@ocbc.com` also sends offers and statements; only payment e
 - Only alerts that are emailed can be logged: set the OCBC app and PayLah! to email every transaction.
 - When `PARSER_VERSION` goes up, the next check also reads the last 60 days of alerts. Emails already logged are skipped, and so are alerts already entered by hand or added from a statement (same account, direction and amount within 3 days).
 
+## Balance corrections (2026-11-29)
+- Each account's latest "set actual balance" is a fixed point. An alert dated before it, even one read later after a reader update, doesn't change that balance again. Entries added by hand after the correction still count.
+- Not emailed by the banks, so added by hand or through the statement review: OCBC GIRO debits (card payments), OCBC 90°N card purchases, UOB "Misc Credit" lines.
+- UOB internet-banking PayNow and bill payment alerts are read since reader version 4. A PayNow to your NRIC counts as a transfer between your own accounts.
+
 ## Sharing
 Only the user.
 

@@ -10,7 +10,7 @@ var AMT_ = '(?:SGD|S\\$)\\s?([\\d,]+(?:\\.\\d+)?)';
  * Raise by one whenever a reader learns a new format. The next check then reads the recent
  * Unparsed emails again (retryUnparsed_ in Code.gs), so a fix also brings in what it missed.
  */
-var PARSER_VERSION = 3;
+var PARSER_VERSION = 4;
 var RETRY_UNPARSED_DAYS = 60;
 
 /** Which Unparsed rows ({datetime}) to read again: those from the last `days` days, newest first, at most `max`. Returns row indexes. */
@@ -116,7 +116,35 @@ function parseUob_(subject, t) {
   if (/Payment Received/i.test(subject)) return { kind: 'ignore', reason: 'card payment confirmation' };
   if (/eStatement|eAdvice/i.test(subject)) return { kind: 'ignore', reason: 'statement notice' };
   if (/declined/i.test(subject)) return { kind: 'ignore', reason: 'declined, nothing was charged' };
+  if (/on hold/i.test(subject)) return { kind: 'ignore', reason: 'held transfer, logged when it is released' };
+  if (/Your PayNow transfer to .+? is successful/i.test(t)) return { kind: 'ignore', reason: 'confirmation; the amount comes in its own alert' };
   var m;
+
+  // Outgoing PayNow from internet banking, or a held one when it is released. To an NRIC, it is usually to yourself.
+  m = new RegExp('(?:You made/scheduled a PayNow transfers?|Your held PayNow transfer) of ' + AMT_ +
+    ' to (.+?) \\(([^)]*)\\) from your a/c ending (\\d{4})', 'i').exec(t);
+  if (m) {
+    return {
+      kind: 'txn', bank: 'UOB', direction: 'out', amount: num_(m[1]), accountType: 'bank', last4: m[4],
+      counterparty: m[2].trim(), counterLast4: '', ref: '', channel: 'PayNow', toNric: /NRIC|FIN/i.test(m[3])
+    };
+  }
+
+  // Bill payment from internet banking. To UOB Cards, the bill ref ends with the card's last 4 digits.
+  m = new RegExp('You made/scheduled a bill payment\\(s\\) of ' + AMT_ + ' to (.+?) on your a/c ending (\\d{4})', 'i').exec(t);
+  if (m) {
+    var billRef = pick_(t, /Bill ref:\s*ending\s*(\d{4})/i);
+    if (/UOB Card/i.test(m[2])) {
+      return {
+        kind: 'txn', bank: 'UOB', direction: 'card_payment', amount: num_(m[1]), accountType: 'bank', last4: m[3],
+        counterparty: 'UOB Card', counterLast4: billRef, ref: '', channel: 'Bill payment'
+      };
+    }
+    return {
+      kind: 'txn', bank: 'UOB', direction: 'out', amount: num_(m[1]), accountType: 'bank', last4: m[3],
+      counterparty: m[2].trim(), counterLast4: '', ref: billRef, channel: 'Bill payment'
+    };
+  }
 
   m = new RegExp('You have received ' + AMT_ + ' in your PayNow-linked account ending (\\d{4})', 'i').exec(t);
   if (m) {
@@ -293,6 +321,16 @@ function isOwnName_(name, ownNames) {
   return false;
 }
 
+/** PayNow to an NRIC may show only part of your name ("Tan" for "Jane Tan"): every word of it is in one of your names. */
+function partOfOwnName_(name, ownNames) {
+  var words = String(name || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  return ownNames.some(function (o) {
+    var mine = String(o || '').toLowerCase().split(/\s+/);
+    return words.every(function (w) { return w.length >= 3 && mine.indexOf(w) >= 0; });
+  });
+}
+
 function tidyName_(raw) {
   var s = String(raw || '').replace(/[\s\-*]+$/, '').replace(/\s+/g, ' ').trim();
   if (s && s === s.toUpperCase()) {
@@ -332,7 +370,7 @@ function buildRow_(p, ctx) {
     merchantRaw: p.counterparty || '', merchant: '', category: '', tag: '',
     bank: p.bank, ref: p.ref || '', channel: p.channel || '', status: 'ok', note: p.note || ''
   };
-  var own = isOwnName_(p.counterparty, ctx.ownNames);
+  var own = isOwnName_(p.counterparty, ctx.ownNames) || (p.toNric && partOfOwnName_(p.counterparty, ctx.ownNames));
   var dest = p.counterLast4 ? findAccount_(ctx.accounts, null, p.counterLast4, null) : null;
 
   if (p.direction === 'card_payment') {

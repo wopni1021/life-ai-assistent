@@ -7,6 +7,9 @@
  * A card's balance is negative when money is owed.
  */
 
+/** Raise by one whenever a change here changes balances, so phones drop their saved copy on the next open. */
+var LEDGER_VERSION = 2;
+
 function cents_(n) { return Math.round(n * 100) / 100; }
 
 function amountOf_(r) {
