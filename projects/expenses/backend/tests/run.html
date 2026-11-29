@@ -332,6 +332,32 @@ cases.forEach(function (c) {
   eq('rebate on a card lowers what is owed', rb.cardOwed, 25);
   eq('rebate into a bank account raises its balance', rbById.dbs.balance, 3690.66);
   eq('rebates lower the month total', monthSummary_(rebates, '2026-10').total, 48);
+
+  // A balance correction is a fixed point: what the bank showed at that moment.
+  var cpAccts = [{ id: 'sav', name: 'Savings', type: 'bank', bank: 'OCBC', openingBalance: 0 }, { id: 'other', name: 'Other', type: 'bank', bank: 'DBS', openingBalance: 0 }];
+  var fix = { id: 'm-1', datetime: '2026-11-05T20:00:00', createdAt: '2026-11-05T20:00:00', direction: 'adjust', amount: 999, account: 'sav', note: 'was 1, set to 1000', bank: 'manual', status: 'ok' };
+  function cpBal(rows) { var b = {}; balances_(cpAccts, rows).accounts.forEach(function (a) { b[a.id] = a.balance; }); return b; }
+  eq('correction sets the balance', cpBal([fix]).sav, 1000);
+  eq('old alert read after the correction is already included', cpBal([fix,
+    { id: 'a1', datetime: '2026-09-29T10:00:00', createdAt: '2026-11-24T09:00:00', direction: 'transfer', amount: 300, account: 'sav', toAccount: 'other', bank: 'OCBC', status: 'ok' }]), { sav: 1000, other: 300 });
+  eq('alert after the correction counts', cpBal([fix,
+    { id: 'a2', datetime: '2026-11-06T09:00:00', createdAt: '2026-11-06T09:00:00', direction: 'out', amount: 40, account: 'sav', bank: 'OCBC', status: 'ok' }]).sav, 960);
+  eq('same-day entry added by hand after the correction counts', cpBal([fix,
+    { id: 'm-2', datetime: '2026-11-05T12:00:00', createdAt: '2026-11-05T21:00:00', direction: 'out', amount: 25, account: 'sav', bank: 'manual', status: 'ok' }]).sav, 975);
+  eq('earlier-day entry added by hand after the correction counts', cpBal([fix,
+    { id: 'm-3', datetime: '2026-11-03T12:00:00', createdAt: '2026-11-06T08:00:00', direction: 'in', amount: 5, account: 'sav', bank: 'manual', status: 'ok' }]).sav, 1005);
+  eq('entry added by hand before the correction is included', cpBal([
+    { id: 'm-0', datetime: '2026-11-05T12:00:00', createdAt: '2026-11-05T10:00:00', direction: 'out', amount: 25, account: 'sav', bank: 'manual', status: 'ok' }, fix]).sav, 1000);
+  eq('the latest correction wins', cpBal([fix,
+    { id: 'm-4', datetime: '2026-11-20T20:00:00', createdAt: '2026-11-20T20:00:00', direction: 'adjust', amount: -10, account: 'sav', note: 'was 1010, set to 1000.5', bank: 'manual', status: 'ok' },
+    { id: 'a3', datetime: '2026-11-10T09:00:00', createdAt: '2026-11-10T09:00:00', direction: 'in', amount: 10, account: 'sav', bank: 'OCBC', status: 'ok' }]).sav, 1000.5);
+  eq('a statement balance dated earlier keeps later entries', cpBal([
+    { id: 'm-5', datetime: '2026-10-31T23:59:00', createdAt: '2026-11-07T22:00:00', direction: 'adjust', amount: 5, account: 'sav', note: 'was 495, set to 500 on 2026-10-31', bank: 'manual', status: 'ok' },
+    { id: 'a4', datetime: '2026-11-02T09:00:00', createdAt: '2026-11-02T09:00:00', direction: 'out', amount: 20, account: 'sav', bank: 'OCBC', status: 'ok' },
+    { id: 'm-6', datetime: '2026-11-03T12:00:00', createdAt: '2026-11-03T13:00:00', direction: 'out', amount: 7, account: 'sav', bank: 'manual', status: 'ok' }]).sav, 473);
+  eq('a correction without a target in its note adds as before', cpBal([
+    { id: 'a5', datetime: '2026-11-01T09:00:00', direction: 'in', amount: 50, account: 'sav', bank: 'OCBC', status: 'ok' },
+    { id: 'm-7', datetime: '2026-11-02T09:00:00', direction: 'adjust', amount: 3, account: 'sav', note: '', bank: 'manual', status: 'ok' }]).sav, 53);
   eq('delta: card purchase on the card', deltaFor_(rows[0], 'card'), -20);
   eq('delta: refund on the card', deltaFor_(rows[2], 'card'), 5);
   eq('delta: card payment, bank side', deltaFor_(rows[3], 'uob'), -25);

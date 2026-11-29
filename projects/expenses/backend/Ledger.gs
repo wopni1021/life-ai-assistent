@@ -33,15 +33,59 @@ function deltaFor_(r, accountId) {
   return cents_(sum);
 }
 
+/** The balance a correction set, from its note ("was 12.00, set to 15.50"). null when the note doesn't say. */
+function correctionTarget_(r) {
+  var m = /set to (-?[\d.]+)/.exec(String(r.note || ''));
+  return m && isFinite(Number(m[1])) ? Number(m[1]) : null;
+}
+
+/**
+ * Each account's latest balance correction is a fixed point: the bank's balance at that moment.
+ * Returns { accountId: { balance, at, made } }. at is the correction's date and time, made when it was entered.
+ */
+function checkpoints_(rows) {
+  var out = {};
+  rows.forEach(function (r) {
+    if (r.direction !== 'adjust' || r.status === 'dup' || !r.account) return;
+    var target = correctionTarget_(r);
+    if (target === null) return;
+    var at = String(r.datetime || ''), made = String(r.createdAt || at);
+    var cur = out[r.account];
+    if (!cur || at > cur.at || (at === cur.at && made > cur.made)) out[r.account] = { balance: target, at: at, made: made, id: r.id };
+  });
+  return out;
+}
+
+/**
+ * True when a correction already includes this row. A bank alert counts by when it happened, so an old alert
+ * read later (after a reader update) doesn't change the balance again. A hand-added entry only has a day, so it
+ * is included when it was entered before the correction and isn't dated after the correction's day.
+ */
+function coveredBy_(r, point) {
+  if (r.id === point.id) return true;
+  var dt = String(r.datetime || '');
+  if (r.bank === 'manual') {
+    var made = String(r.createdAt || '');
+    return !!made && made <= point.made && dt.slice(0, 10) <= point.at.slice(0, 10);
+  }
+  return dt <= point.at;
+}
+
+/**
+ * Balance of every account, plus totals.
 /**
  * Balance of every account, plus totals.
  * Returns { accounts: [{id, name, type, bank, balance, sinceLastPayment?}], totalMoney, cardOwed }.
  */
 function balances_(accounts, rows) {
-  var bal = {};
-  accounts.forEach(function (a) { bal[a.id] = Number(a.openingBalance) || 0; });
+  var bal = {}, points = checkpoints_(rows);
+  accounts.forEach(function (a) { bal[a.id] = points[a.id] ? points[a.id].balance : Number(a.openingBalance) || 0; });
   rows.forEach(function (r) {
-    rowEffects_(r).forEach(function (e) { if (e.account in bal) bal[e.account] += e.delta; });
+    rowEffects_(r).forEach(function (e) {
+      if (!(e.account in bal)) return;
+      if (points[e.account] && coveredBy_(r, points[e.account])) return;
+      bal[e.account] += e.delta;
+    });
   });
   var totalMoney = 0, cardOwed = 0;
   var list = accounts.map(function (a) {
