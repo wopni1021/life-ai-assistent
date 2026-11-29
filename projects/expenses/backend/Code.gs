@@ -281,6 +281,7 @@ function ingest_(query, notBefore, handRows) {
     }
   });
 
+  txRows = txRows.concat(paylahTopUpRows_(txRows, ctx, now));
   append_(txSheet, txRows);
   append_(seenSheet, seenRows);
   append_(unSheet, unRows);
@@ -290,6 +291,28 @@ function ingest_(query, notBefore, handRows) {
   }
   pruneSeen_(seenSheet);
   return txRows.length;
+}
+
+/**
+ * Top-up rows for PayLah! payments the wallet couldn't cover (see paylahTopUps_ in Ledger.gs).
+ * They come from the DBS account named in Settings (paylahTopUpFrom), else dbs-savings.
+ */
+function paylahTopUpRows_(txRows, ctx, now) {
+  var wallet = 'paylah', head = TABS.Transactions;
+  var rows = txRows.map(function (v) { var o = {}; head.forEach(function (h, i) { o[h] = v[i]; }); return o; });
+  if (!rows.some(function (r) { return r.account === wallet; })) return [];
+  var from = settingValue_('paylahTopUpFrom') || 'dbs-savings';
+  if (!ctx.accounts.some(function (a) { return a.id === from; })) return [];
+  var byId = {};
+  rows.forEach(function (r) { byId[r.id] = r; });
+  return paylahTopUps_(ctx.accounts, loadTx_(), rows, wallet).map(function (t) {
+    return txRow_('topup-' + t.forId, byId[t.forId].datetime, {
+      direction: 'transfer', amount: t.amount, account: from, toAccount: wallet,
+      merchantRaw: 'TOP-UP TO PAYLAH!', merchant: 'Top-up to PayLah!', category: 'Transfer',
+      bank: 'DBS', channel: 'Top-up', status: 'ok',
+      note: 'Added automatically: PayLah! topped up from DBS because the wallet was short'
+    }, now);
+  });
 }
 
 /** A Transactions sheet row for a parsed alert. */

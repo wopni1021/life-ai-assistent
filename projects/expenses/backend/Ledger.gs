@@ -8,7 +8,7 @@
  */
 
 /** Raise by one whenever a change here changes balances, so phones drop their saved copy on the next open. */
-var LEDGER_VERSION = 2;
+var LEDGER_VERSION = 3;
 
 function cents_(n) { return Math.round(n * 100) / 100; }
 
@@ -221,3 +221,25 @@ function monthSummary_(rows, month) {
   }
   return { month: month, total: cents_(total), count: count, byCategory: sorted(cat), byTag: sorted(tag), reviewCount: review };
 }
+
+/**
+ * PayLah! tops itself up from the linked DBS account when a payment is more than the wallet holds,
+ * and DBS sends no email about it. Given the rows already logged and the new ones (oldest first),
+ * returns the top-ups to add: [{forId, amount}], each the shortfall of one PayLah! payment.
+ */
+function paylahTopUps_(accounts, existingRows, newRows, walletId) {
+  var wallet = balances_(accounts, existingRows).accounts.filter(function (a) { return a.id === walletId; })[0];
+  if (!wallet) return [];
+  var bal = wallet.balance, out = [];
+  newRows.forEach(function (r) {
+    var d = deltaFor_(r, walletId);
+    if (d < 0 && r.direction === 'out' && bal + d < -0.004) {
+      out.push({ forId: r.id, amount: cents_(-(bal + d)) });
+      bal = 0;
+    } else {
+      bal = cents_(bal + d);
+    }
+  });
+  return out;
+}
+

@@ -357,6 +357,15 @@ cases.forEach(function (c) {
   eq('rebate into a bank account raises its balance', rbById.dbs.balance, 3690.66);
   eq('rebates lower the month total', monthSummary_(rebates, '2026-10').total, 48);
 
+  // PayLah! tops up from DBS when a payment is more than the wallet holds.
+  var plAccts = [{ id: 'dbs', name: 'DBS', type: 'bank', bank: 'DBS', openingBalance: 100 }, { id: 'paylah', name: 'PayLah!', type: 'bank', bank: 'DBS', openingBalance: 5 }];
+  function pay(id, amt) { return { id: id, datetime: '2026-11-24T12:00:00', direction: 'out', amount: amt, account: 'paylah', status: 'ok' }; }
+  eq('wallet covers the payment: no top-up', paylahTopUps_(plAccts, [], [pay('a', 4)], 'paylah'), []);
+  eq('empty wallet: top up the whole payment', paylahTopUps_(plAccts, [pay('x', 5)], [pay('a', 6.5)], 'paylah'), [{ forId: 'a', amount: 6.5 }]);
+  eq('part covered: top up the shortfall', paylahTopUps_(plAccts, [], [pay('a', 8.2)], 'paylah'), [{ forId: 'a', amount: 3.2 }]);
+  eq('several payments in one check', paylahTopUps_(plAccts, [], [pay('a', 3), pay('b', 3), pay('c', 1)], 'paylah'), [{ forId: 'b', amount: 1 }, { forId: 'c', amount: 1 }]);
+  eq('no wallet account: nothing', paylahTopUps_([plAccts[0]], [], [pay('a', 6.5)], 'paylah'), []);
+
   // A balance correction is a fixed point: what the bank showed at that moment.
   var cpAccts = [{ id: 'sav', name: 'Savings', type: 'bank', bank: 'OCBC', openingBalance: 0 }, { id: 'other', name: 'Other', type: 'bank', bank: 'DBS', openingBalance: 0 }];
   var fix = { id: 'm-1', datetime: '2026-11-05T20:00:00', createdAt: '2026-11-05T20:00:00', direction: 'adjust', amount: 999, account: 'sav', note: 'was 1, set to 1000', bank: 'manual', status: 'ok' };

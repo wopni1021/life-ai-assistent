@@ -112,6 +112,7 @@ Sender `notifications@ocbc.com` also sends offers and statements; only payment e
 ## Balance corrections (2026-11-29)
 - Each account's latest "set actual balance" is a fixed point. An alert dated before it, even one read later after a reader update, doesn't change that balance again. Entries added by hand after the correction still count.
 - Not emailed by the banks, so added by hand or through the statement review: OCBC GIRO debits (card payments), OCBC 90°N card purchases, UOB "Misc Credit" lines.
+- PayLah! top-ups: when a PayLah! payment is more than the wallet holds, the app adds the top-up from DBS Savings itself (Settings `paylahTopUpFrom` to use another account), because DBS emails nothing about it. Money sent back from PayLah! and incoming GIRO credits still need the statement review.
 - UOB internet-banking PayNow and bill payment alerts are read since reader version 4. A PayNow to your NRIC counts as a transfer between your own accounts.
 
 ## Sharing
