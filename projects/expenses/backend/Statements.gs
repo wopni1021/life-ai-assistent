@@ -57,7 +57,9 @@ var ACCOUNT_NO_RE_ = /Account (?:No\.?|Number)\s*:?\s*(\d[\d-]{5,}\d)|\b(\d{3}-\
 /** Page footers and repeated headers that Google's text puts between transactions. */
 function statementNoise_(t) {
   return t.replace(/Please note that you are bound by a duty.*?(?:Transaction Amount Date SGD|Balance SGD|$)/gi, ' ')
-    .replace(/SG\d+ \(\d{2}\/\d{4}\) DBS Co\. Reg\. No\..*?POSB Biz Reg No\. \w+/gi, ' ');
+    .replace(/SG\d+ \(\d{2}\/\d{4}\) DBS Co\. Reg\. No\..*?POSB Biz Reg No\. \w+/gi, ' ')
+    // DBS prints the value date under some entries; it is not a new entry.
+    .replace(/VALUE DATE\s*:\s*\d{2}\/\d{2}\/\d{4}/gi, ' ');
 }
 
 /**
@@ -111,7 +113,7 @@ function cleanDesc_(s) {
   return String(s || '').replace(/Ref No\.?\s*:?\s*\d+/gi, '')
     .replace(/^\s*(?:FAST Payment \/ Receipt|FAST Collection|Funds Transfer|Point-of-Sale Transaction)\s*/i, '')
     .replace(/\b(?:PAYNOW TRANSFER|NETS QR PAYMENT)\s+\d+/gi, '')
-    .replace(/[A-Z0-9]*\d{8,}[A-Z0-9]*/gi, '').replace(/(?:\s+\d)+(?:\s+Total)?\s*$/, '').replace(/\s+OTHER\s*$/i, '')
+    .replace(/[A-Z0-9]*\d{8,}[A-Z0-9]*/gi, '').replace(/(?:\s+\d)+(?:\s+Total)?\s*$/, '').replace(/\s+Total\s*$/, '').replace(/\s+OTHER\s*$/i, '')
     .replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
@@ -170,6 +172,11 @@ function statementLines_(t, bank, type, end, accountNo) {
     }
     var per = type === 'bank' ? 2 : 1;
     if (!entries.length) return;
+    // A bank section can end with its totals repeating the closing balance; those are not entries.
+    if (type === 'bank') {
+      var need = entries.length * per;
+      while (toks.length > need && moneyValue_(toks[toks.length - 1].text) === moneyValue_(toks[need - 1].text)) toks.pop();
+    }
     if (toks.length !== entries.length * per) {
       lines.problem = entries.length + ' entries but ' + toks.length + ' amounts in one part';
       return;
@@ -220,12 +227,12 @@ function merchantKey_(s) { return String(s || '').toUpperCase().replace(/[^A-Z]/
  * Returns { status, bank, type, account, periodFrom, periodTo, lines, items }.
  * items: [{kind: fee | suspicious | missing | unlogged | balance, date, description, amount, delta, reason}]
  */
-function reviewStatement_(text, ctx) {
+function reviewStatement_(text, ctx, only) {
   var t = flat_(text);
   var bank = statementBank_(t), type = statementType_(t), end = statementEnd_(t);
   var out = { status: 'read', bank: bank, type: type, account: '', periodFrom: '', periodTo: end ? end.to : '', lines: 0, items: [] };
   if (!end) { out.status = 'unreadable'; return out; }
-  var found = statementAccount_(t, bank, type, ctx.accounts, type === 'bank' ? statementParts_(statementNoise_(t), bank, type) : []);
+  var found = only || statementAccount_(t, bank, type, ctx.accounts, type === 'bank' ? statementParts_(statementNoise_(t), bank, type) : []);
   if (!found.account) { out.status = 'no account'; out.last4 = found.last4; return out; }
   var acct = found.account.id;
   out.account = acct;
@@ -296,8 +303,8 @@ function reviewStatement_(text, ctx) {
 
   // Bank accounts: compare the closing balance with the app on the same day.
   if (type === 'bank' && !correctedLater) {
-    var closing = closingBalance_(t);
-    if (closing === null) closing = lines.closing;
+    // The running balance's last figure is checked line by line; a printed "carried forward" can be a page's, not the month's.
+    var closing = !lines.problem && lines.closing !== null ? lines.closing : closingBalance_(t);
     if (closing !== null && trackedFrom && trackedFrom <= end.to) {
       var upTo = ctx.rows.filter(function (r) { return String(r.datetime).slice(0, 10) <= end.to; });
       var mine = balances_(ctx.accounts, upTo).accounts.filter(function (a) { return a.id === acct; })[0];
@@ -311,6 +318,27 @@ function reviewStatement_(text, ctx) {
     }
   }
   return out;
+}
+
+/**
+ * Reviews every tracked account in a statement. A DBS consolidated statement has a section per account,
+ * so each tracked account gets its own review; accounts not in the Accounts tab are left out.
+ * Returns a list of reviewStatement_ results (one for a card or a single-account statement).
+ */
+function reviewStatements_(text, ctx) {
+  var t = flat_(text);
+  var bank = statementBank_(t), type = statementType_(t);
+  if (type === 'bank') {
+    var seen = {}, found = [];
+    statementParts_(statementNoise_(t), bank, type).forEach(function (p) {
+      if (!p.accountNo) return;
+      var last4 = lastDigits4_(p.accountNo);
+      var a = findAccount_(ctx.accounts, bank, last4, type) || findAccount_(ctx.accounts, bank, last4, null);
+      if (a && !seen[a.id]) { seen[a.id] = true; found.push({ account: a, last4: last4 }); }
+    });
+    if (found.length > 1) return found.map(function (f) { return reviewStatement_(t, ctx, f); });
+  }
+  return [reviewStatement_(t, ctx)];
 }
 
 /* ---------- Gmail, Drive and the sheet ---------- */
@@ -407,15 +435,16 @@ function checkStatements_() {
     var ctx = { accounts: loadAccounts_(), rows: loadTx_(), suspiciousAmount: settingValue_('suspiciousAmount') };
     for (var i = 0; i < todo.length; i++) {
       if (Date.now() - started > STATEMENT_BUDGET_MS) break;
-      var r, note = '';
-      try { r = reviewStatement_(pdfText_(todo[i].att.copyBlob()), ctx); }
+      var results, note = '';
+      try { results = reviewStatements_(pdfText_(todo[i].att.copyBlob()), ctx); }
       catch (err) {
         note = String(err && err.message || err).slice(0, 120);
         // Without the Drive permission nothing can be read yet; leave the email for the next try.
         if (err && err.retryLater || /permission|authori[sz]/i.test(note)) throw new Error('Statements could not be read yet: ' + note);
-        r = { status: 'unreadable', account: '', periodFrom: '', periodTo: '', lines: 0, items: [] };
+        results = [{ status: 'unreadable', account: '', periodFrom: '', periodTo: '', lines: 0, items: [] }];
       }
-      saveStatement_(todo[i].id, r, note);
+      // The first account keeps the attachment's id, so the email counts as read; the others get the account added.
+      results.forEach(function (r, n) { saveStatement_(n ? todo[i].id + '-' + r.account : todo[i].id, r, note); });
       done++;
     }
     if (done) bumpVersion_();
