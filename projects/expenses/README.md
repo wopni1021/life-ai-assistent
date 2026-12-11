@@ -1,6 +1,6 @@
 # Expense tracker
 
-Status: DBS, UOB and OCBC readers and phone app (Home, Activity, Vouchers, Add) in use. Alerts are fetched on demand when the app opens or on pull to refresh, not on a timer. Statement review added 2026-11-07, to be checked on the first real statements. Tests: 145 pass in `projects/expenses/backend/tests/run.html`.
+Status: DBS, UOB and OCBC readers and phone app (Home, Activity, Vouchers, Add) in use. Alerts are fetched on demand when the app opens or on pull to refresh, not on a timer. Statement review added 2026-11-07, to be checked on the first real statements. Tests: 173 pass in `projects/expenses/backend/tests/run.html`.
 
 Phone app API (POST text/plain JSON `{token, action, ...}`): `sync` (fetches new alerts, returns everything for the current month, or `{unchanged: true}`), `list` (an older month), `setCategory`, `addManual`, `setBalance`, `deleteRow`, `voucherSave`, `voucherUse`, `voucherDelete`, `statementCheck` (reads new statement emails, returns `{processed, waiting}`). `sync` also returns `goals` (this month's progress on the Goals tab), `statementItem` (`{id, choice: add | use | dismiss}`). The app keeps a saved copy on the phone so it opens and switches tabs without waiting. Row status: `ok`, `guess` (default category, fix when convenient), `review` (a number is missing or would be wrong), `dup`. Balances come from `Accounts.openingBalance` plus all non-duplicate rows; "set actual balance" adds an `adjust` row. Card balance is negative when money is owed.
 
@@ -92,7 +92,8 @@ Sender `notifications@ocbc.com` also sends offers and statements; only payment e
 - Home shows a red banner for fees (annual fee, finance charge, late fee and similar, often waivable) and suspicious lines (same charge twice in a day, foreign currency, a new merchant at or above `suspiciousAmount` in Settings, default 200). It also says how many statement lines are not in the app.
 - The review screen (from the banner or Activity) groups Warnings, Balance (bank accounts: statement closing balance vs the app), Not in the app (Add), and In the app, not on the statement. Each can be dismissed.
 - A statement line matches a logged entry with the same amount within 3 days. Lines before an account's first logged entry, or before a balance correction, are not counted as missing.
-- Readers built from real samples: OCBC 360, OCBC card, UOB account, UOB card. DBS uses a generic reader until a sample is seen. A statement that yields no lines shows "could not read it".
+- Readers built from real samples: OCBC 360, OCBC card, UOB account, UOB card.
+- A DBS consolidated statement has a section per account. Each account in the Accounts tab gets its own review (2026-12-11); others (multi-currency, SRS) are skipped. A bank account's closing balance is the last figure of the checked running balance, not the first "carried forward" (which can be a page's). Value dates and totals that repeat the closing balance are not entries. DBS uses a generic reader until a sample is seen. A statement that yields no lines shows "could not read it".
 
 ## Bank bonus goals (added 2026-11-22)
 - The banks pay bonus interest only when monthly conditions are met. Tab `Goals`: `id, label, kind, account, target, minCount, exclude, active` (`active` = no turns a row off). Kinds:

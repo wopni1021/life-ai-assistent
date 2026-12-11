@@ -546,6 +546,32 @@ cases.forEach(function (c) {
   eq('DBS amounts in pairs, only this account', lineList(db), ['2026-10-03 -12.5', '2026-10-08 200', '2026-10-31 0.1']);
   eq('DBS descriptions', db.lineList.map(function (l) { return l.desc; }), ['TO: SOME SHOP', 'IB:SOMEONE', 'Interest Earned']);
   eq('DBS closing balance', db.lineList.closing, 1187.6);
+  // A consolidated statement with two tracked accounts: each gets its own review, with its own closing balance.
+  var accts2 = accts.concat([{ id: 'dbs-mult', name: 'DBS Multiplier', type: 'bank', bank: 'DBS', last4: '5555', openingBalance: 0 }]);
+  var consolidated = dbsBlocks +
+    'DBS Multiplier Account Account No. 000-0-005555 Date Description Withdrawal (-) Deposit (+) Balance CURRENCY: SINGAPORE DOLLAR Balance Brought Forward SGD 0.00\n' +
+    '05/10/2026 Advice Funds Transfer\nFT261005MB00000001\n000-0-001111:IB\nVALUE DATE : 05/10/2026\n300.00 300.00\n31/10/2026 Interest Earned\n0.50 300.50\n' +
+    'Total Balance Carried Forward in SGD: 0.00 300.50 300.50\nSupplementary Retirement Scheme Account Description Balance Brought Forward 1.00 Total Balance Carried Forward: 1.00\n';
+  var conRows = [
+    { id: 'a1', datetime: '2026-10-03T10:00:00', direction: 'out', amount: 12.5, account: 'dbs', status: 'ok' },
+    { id: 'a2', datetime: '2026-10-08T10:00:00', direction: 'in', amount: 200, account: 'dbs', merchantRaw: 'SOMEONE', status: 'ok' },
+    { id: 'a3', datetime: '2026-10-05T10:00:00', direction: 'in', amount: 300, account: 'dbs-mult', merchantRaw: 'ME', status: 'ok' }
+  ];
+  var both = reviewStatements_(consolidated, { accounts: accts2, rows: conRows });
+  eq('consolidated: one review per tracked account', both.map(function (r) { return r.status + ' ' + r.account; }), ['read dbs', 'read dbs-mult']);
+  eq('consolidated: each account has only its own lines', [lineList(both[0]), lineList(both[1])],
+    [['2026-10-03 -12.5', '2026-10-08 200', '2026-10-31 0.1'], ['2026-10-05 300', '2026-10-31 0.5']]);
+  eq('consolidated: the month-end balance, not page 1\'s carried forward', both[0].items.filter(function (i) { return i.kind === 'balance'; }).map(function (i) { return [i.amount, i.delta]; }), [[1187.6, 1000]]);
+  eq('consolidated: Multiplier interest is not in the app, and the balance agrees once it is added',
+    both[1].items.map(function (i) { return i.kind + ' ' + i.description + ' ' + i.delta; }), ['missing Interest Earned 0.5']);
+  var totalsFirst = reviewStatements_(consolidated.replace('0.50 300.50\nTotal Balance Carried Forward in SGD: 0.00 300.50 300.50',
+    '0.50 300.50 300.50 300.50\nTotal Balance Carried Forward in SGD: 0.00'), { accounts: accts2, rows: conRows });
+  eq('closing totals printed before the label are not entries', [totalsFirst[1].status, lineList(totalsFirst[1])], ['read', ['2026-10-05 300', '2026-10-31 0.5']]);
+  var wrongTotal = reviewStatements_(consolidated.replace('0.50 300.50\nTotal Balance Carried Forward in SGD: 0.00 300.50 300.50',
+    '0.50 300.50 999.00\nTotal Balance Carried Forward in SGD: 0.00'), { accounts: accts2, rows: conRows });
+  eq('other extra amounts still stop the reading', /entries but/.test(wrongTotal[1].note), true);
+  eq('a statement with one tracked account is reviewed once', reviewStatements_(consolidated, { accounts: accts, rows: [] }).map(function (r) { return r.account; }), ['dbs']);
+  eq('a card statement is reviewed once', reviewStatements_(uobCardBlocks, { accounts: accts2, rows: [] }).map(function (r) { return r.account; }), ['uob-card']);
   var broken = reviewStatement_(dbsBlocks.replace('200.00 1,187.50', '200.00 1,190.00'), { accounts: accts, rows: [] });
   eq('balances that do not add up are reported', /does not add up/.test(broken.note), true);
 
